@@ -1,0 +1,2216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Chain Reaction — Disc Golf Skins Match Tracker</title>
+
+    <!-- PWA & Mobile Standalone Meta Tags -->
+    <meta name="theme-color" content="#1B4332">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Chain Reaction">
+    <meta name="application-name" content="Chain Reaction">
+    <meta name="description" content="Offline-ready disc golf skins match tracker with carry-overs, birdie validation, sudden-death playoffs, and payout settlement.">
+
+    <!-- Dynamic PWA Icon & Manifest Placeholders (Populated at boot via Canvas + Blob URL) -->
+    <link id="pwa-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="">
+    <link id="pwa-favicon" rel="icon" type="image/png" sizes="192x192" href="">
+    <link id="pwa-manifest" rel="manifest" href="">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Plus Jakarta Sans, Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+                    },
+                    colors: {
+                        fairway: {
+                            DEFAULT: '#1B4332',
+                            light: '#2D6A4F',
+                        },
+                        forest: {
+                            50: '#ecfdf5',
+                            100: '#d1fae5',
+                            500: '#10b981',
+                            600: '#059669',
+                            700: '#047857',
+                            800: '#1B4332',
+                            900: '#133124',
+                            950: '#091a13',
+                        },
+                        gold: {
+                            400: '#fbbf24',
+                            500: '#f59e0b',
+                            600: '#D97706',
+                        },
+                        basket: {
+                            50: '#fff5f1',
+                            100: '#ffe6dc',
+                            500: '#E05A2B',
+                            600: '#c9491d',
+                            700: '#a73915',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom animations, safe-area insets for standalone iOS/Android, and offline fallback utilities */
+        :root {
+            --safe-top: env(safe-area-inset-top, 0px);
+            --safe-bottom: env(safe-area-inset-bottom, 0px);
+        }
+
+        body {
+            -webkit-tap-highlight-color: transparent;
+            background-color: #F4F6F5;
+            font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+            margin: 0;
+        }
+
+        /* Standalone safe-area helpers */
+        .pt-safe {
+            padding-top: calc(1.5rem + var(--safe-top));
+        }
+        .pt-safe-hud {
+            padding-top: calc(1rem + var(--safe-top));
+        }
+        .pb-safe {
+            padding-bottom: calc(1.25rem + var(--safe-bottom));
+        }
+
+        @media (min-width: 640px) {
+            .pt-safe { padding-top: 1.75rem; }
+            .pt-safe-hud { padding-top: 1rem; }
+            .pb-safe { padding-bottom: 1.25rem; }
+        }
+        
+        @keyframes popIn {
+            0% { transform: scale(0.92); opacity: 0; }
+            70% { transform: scale(1.03); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        @keyframes pulseGold {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.4); }
+            50% { box-shadow: 0 0 0 10px rgba(245, 158, 11, 0); }
+        }
+
+        @keyframes floatUp {
+            0% { transform: translateY(15px); opacity: 0; }
+            100% { transform: translateY(0); opacity: 1; }
+        }
+
+        .animate-pop {
+            animation: popIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        .animate-float {
+            animation: floatUp 0.3s ease-out forwards;
+        }
+
+        .pot-glow {
+            animation: pulseGold 2s infinite;
+        }
+
+        /* Hide scrollbars cleanly where needed */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* Minimal Offline CSS Fallback Layer if CDN Tailwind is unavailable on cold start */
+        .offline-fallback-guard button { cursor: pointer; }
+    </style>
+</head>
+<body class="text-slate-900 antialiased min-h-screen flex flex-col selection:bg-forest-500 selection:text-white offline-fallback-guard">
+
+    <!-- Toast Notification Banner (Replaces alert) -->
+    <div id="toast-container" style="top: calc(1rem + env(safe-area-inset-top, 0px));" class="fixed left-1/2 -translate-x-1/2 z-50 w-11/12 max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+    <!-- Main App Container -->
+    <div id="app" class="flex-1 flex flex-col max-w-2xl w-full mx-auto bg-white sm:my-4 sm:rounded-3xl sm:shadow-xl sm:border sm:border-slate-200/80 overflow-hidden relative">
+        <!-- Content dynamically rendered by JS -->
+    </div>
+
+    <!-- Leaderboard / Scorecard Modal Drawer -->
+    <div id="leaderboard-modal" class="fixed inset-0 z-40 hidden">
+        <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onclick="closeLeaderboardModal()"></div>
+        <div style="padding-bottom: env(safe-area-inset-bottom, 0px);" class="absolute inset-x-0 bottom-0 sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 w-full sm:max-w-2xl bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[88vh] flex flex-col overflow-hidden animate-float">
+            <!-- Modal Header -->
+            <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-forest-600 flex items-center justify-center text-white">
+                        <i data-lucide="trophy" class="w-4 h-4"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-base leading-tight">Chain Reaction • Standings & Card</h3>
+                        <p id="modal-subtitle" class="text-xs text-slate-400">Hole-by-hole skins & strokes</p>
+                    </div>
+                </div>
+                <button onclick="closeLeaderboardModal()" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            
+            <!-- Modal Body -->
+            <div id="leaderboard-modal-body" class="p-5 overflow-y-auto flex-1 space-y-6">
+                <!-- Populated dynamically -->
+            </div>
+        </div>
+    </div>
+
+    <!-- PWA Install Guide Modal (iOS & Android) -->
+    <div id="install-modal" class="fixed inset-0 z-50 hidden">
+        <div class="absolute inset-0 bg-slate-900/65 backdrop-blur-sm transition-opacity" onclick="closeInstallModal()"></div>
+        <div style="padding-bottom: env(safe-area-inset-bottom, 0px);" class="absolute inset-x-0 bottom-0 sm:inset-auto sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden animate-float">
+            <!-- Modal Header -->
+            <div class="px-5 py-4 bg-gradient-to-r from-forest-900 to-slate-900 text-white flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-basket-500 flex items-center justify-center text-white shadow-sm">
+                        <i data-lucide="smartphone" class="w-4 h-4"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-bold text-base leading-tight">Install Chain Reaction</h3>
+                        <p class="text-xs text-emerald-200/80">Add to Home Screen • Offline Ready</p>
+                    </div>
+                </div>
+                <button onclick="closeInstallModal()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white transition">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- Modal Body -->
+            <div id="install-modal-body" class="p-5 overflow-y-auto flex-1 space-y-5">
+                <!-- Populated dynamically -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Confirmation Dialog Modal (Replaces confirm) -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+        <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onclick="closeConfirmModal()"></div>
+        <div class="relative bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl animate-pop">
+            <div class="w-12 h-12 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mb-4">
+                <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+            </div>
+            <h3 id="confirm-title" class="text-lg font-extrabold text-slate-900 mb-1">Reset Match?</h3>
+            <p id="confirm-message" class="text-sm text-slate-600 mb-6">Are you sure you want to abandon the current round and return to setup?</p>
+            <div class="flex gap-3">
+                <button onclick="closeConfirmModal()" class="flex-1 py-3 px-4 rounded-xl font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition">
+                    Cancel
+                </button>
+                <button id="confirm-action-btn" class="flex-1 py-3 px-4 rounded-xl font-semibold text-white bg-rose-600 hover:bg-rose-700 transition shadow-sm">
+                    Confirm
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Celebration Overlay for Big Pots -->
+    <div id="pot-win-overlay" class="fixed inset-0 z-50 pointer-events-none hidden flex items-center justify-center p-4">
+        <div class="bg-slate-900/95 border-2 border-amber-400 text-white px-7 py-6 rounded-3xl shadow-2xl text-center animate-pop max-w-xs w-full">
+            <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center mx-auto mb-3 shadow-lg">
+                <i data-lucide="flame" class="w-8 h-8 fill-current"></i>
+            </div>
+            <div class="text-xs font-extrabold uppercase tracking-widest text-amber-400 mb-1">Massive Push Won!</div>
+            <div id="overlay-winner-name" class="text-2xl font-black mb-1">Player Name</div>
+            <div id="overlay-pot-amount" class="text-3xl font-mono font-extrabold text-emerald-400">+$15.00</div>
+            <div id="overlay-skins-count" class="text-xs text-slate-400 mt-1">3 Skins Cashed</div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * Chain Reaction - Disc Golf Skins Match Tracker (Offline-Capable PWA)
+         * Complete single-file application state, rules engine, dynamic PWA icon/manifest generator,
+         * Service Worker offline cache, and responsive UI.
+         */
+
+        const STORAGE_KEY = 'chain_reaction_skins_state';
+
+        // --- PWA Runtime State ---
+        const pwaState = {
+            isOnline: navigator.onLine !== false,
+            isOfflineCached: false,
+            isStandalone: window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true,
+            deferredPrompt: null,
+            iconDataUrl192: '',
+            iconDataUrl512: '',
+            selectedInstallTab: /iphone|ipad|ipod/i.test(navigator.userAgent) ? 'ios' : 'android',
+            showHostingTips: false
+        };
+
+        // --- Custom Vector Disc Golf Basket & Chain Icon (SVG + Canvas PNG Generator) ---
+
+        function getDiscGolfBasketSvg(size = 512) {
+            return `
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="${size}" height="${size}">
+                    <defs>
+                        <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#1B4332"/>
+                            <stop offset="60%" stop-color="#143326"/>
+                            <stop offset="100%" stop-color="#0B1F17"/>
+                        </linearGradient>
+                        <linearGradient id="basketOrange" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" stop-color="#E05A2B"/>
+                            <stop offset="50%" stop-color="#F26B3A"/>
+                            <stop offset="100%" stop-color="#C9491D"/>
+                        </linearGradient>
+                        <linearGradient id="goldChain" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop offset="0%" stop-color="#FBBF24"/>
+                            <stop offset="100%" stop-color="#D97706"/>
+                        </linearGradient>
+                    </defs>
+
+                    <!-- Background Square (Maskable-safe full bleed) -->
+                    <rect width="512" height="512" fill="url(#bgGrad)"/>
+
+                    <!-- Subtle Fairway Arc Accent -->
+                    <circle cx="256" cy="256" r="210" fill="none" stroke="#2D6A4F" stroke-width="4" stroke-dasharray="14 10" opacity="0.55"/>
+
+                    <!-- Center Pole -->
+                    <rect x="247" y="96" width="18" height="334" rx="9" fill="#CBD5E1"/>
+                    <rect x="252" y="96" width="6" height="334" rx="3" fill="#F8FAFC" opacity="0.7"/>
+
+                    <!-- Base Foot -->
+                    <ellipse cx="256" cy="428" rx="68" ry="14" fill="#94A3B8"/>
+                    <ellipse cx="256" cy="425" rx="62" ry="10" fill="#E2E8F0"/>
+
+                    <!-- Top Cap / Number Plate -->
+                    <rect x="224" y="84" width="64" height="24" rx="8" fill="url(#basketOrange)"/>
+
+                    <!-- Top Chain Assembly Ring -->
+                    <rect x="148" y="114" width="216" height="22" rx="11" fill="url(#basketOrange)"/>
+                    <rect x="156" y="118" width="200" height="6" rx="3" fill="#FF9E7D" opacity="0.45"/>
+
+                    <!-- Hanging Gold Chains (Inner & Outer Parabolic Drape) -->
+                    <g fill="none" stroke="url(#goldChain)" stroke-width="7.5" stroke-linecap="round">
+                        <path d="M 168 136 Q 186 202 228 258"/>
+                        <path d="M 192 136 Q 204 202 236 258"/>
+                        <path d="M 216 136 Q 224 202 244 258"/>
+                        <path d="M 240 136 Q 243 202 250 258"/>
+                        <path d="M 272 136 Q 269 202 262 258"/>
+                        <path d="M 296 136 Q 288 202 268 258"/>
+                        <path d="M 320 136 Q 308 202 276 258"/>
+                        <path d="M 344 136 Q 326 202 284 258"/>
+                    </g>
+
+                    <!-- Chain Collar Ring -->
+                    <rect x="220" y="252" width="72" height="12" rx="6" fill="#F59E0B"/>
+
+                    <!-- Lower Catching Cage (Basket) -->
+                    <path d="M 142 266 L 370 266 L 344 338 C 340 348 332 354 320 354 L 192 354 C 180 354 172 348 168 338 Z"
+                          fill="#1B4332" fill-opacity="0.45" stroke="url(#basketOrange)" stroke-width="12" stroke-linejoin="round"/>
+
+                    <!-- Vertical Cage Wires -->
+                    <g stroke="#F26B3A" stroke-width="7" stroke-linecap="round">
+                        <line x1="184" y1="270" x2="198" y2="350"/>
+                        <line x1="220" y1="270" x2="228" y2="350"/>
+                        <line x1="256" y1="270" x2="256" y2="350"/>
+                        <line x1="292" y1="270" x2="284" y2="350"/>
+                        <line x1="328" y1="270" x2="314" y2="350"/>
+                    </g>
+
+                    <!-- Horizontal Mid Cage Wire -->
+                    <line x1="156" y1="310" x2="356" y2="310" stroke="#F26B3A" stroke-width="7" stroke-linecap="round"/>
+
+                    <!-- Flying Disc Entering Chains (Dynamic Motion) -->
+                    <g transform="translate(126, 198) rotate(-22)">
+                        <ellipse cx="0" cy="4" rx="46" ry="13" fill="#091A13" opacity="0.45"/>
+                        <ellipse cx="0" cy="0" rx="46" ry="13" fill="#F8FAFC"/>
+                        <ellipse cx="0" cy="-2" rx="32" ry="7" fill="#E05A2B"/>
+                    </g>
+                    <!-- Motion Lines -->
+                    <line x1="68" y1="228" x2="96" y2="218" stroke="#FBBF24" stroke-width="5" stroke-linecap="round" opacity="0.85"/>
+                    <line x1="76" y1="242" x2="104" y2="232" stroke="#FBBF24" stroke-width="4" stroke-linecap="round" opacity="0.6"/>
+                </svg>
+            `;
+        }
+
+        function renderSvgToPngDataUrl(svgMarkup, size) {
+            return new Promise((resolve) => {
+                try {
+                    const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+                    const url = URL.createObjectURL(svgBlob);
+                    const img = new Image();
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = size;
+                        canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, size, size);
+                        URL.revokeObjectURL(url);
+                        resolve(canvas.toDataURL('image/png'));
+                    };
+                    img.onerror = () => {
+                        URL.revokeObjectURL(url);
+                        resolve('');
+                    };
+                    img.src = url;
+                } catch (e) {
+                    resolve('');
+                }
+            });
+        }
+
+        async function initializePwaAssetsAndManifest() {
+            const svg512 = getDiscGolfBasketSvg(512);
+            const [png180, png192, png512] = await Promise.all([
+                renderSvgToPngDataUrl(svg512, 180),
+                renderSvgToPngDataUrl(svg512, 192),
+                renderSvgToPngDataUrl(svg512, 512)
+            ]);
+
+            pwaState.iconDataUrl192 = png192;
+            pwaState.iconDataUrl512 = png512;
+
+            // Inject Apple Touch Icon & Standard Favicon
+            const appleLink = document.getElementById('pwa-apple-touch-icon');
+            const favLink = document.getElementById('pwa-favicon');
+            if (appleLink && png180) appleLink.href = png180;
+            if (favLink && png192) favLink.href = png192;
+
+            // Build Dynamic Web App Manifest
+            const startUrl = window.location.href.split('#')[0];
+            const manifestObj = {
+                name: 'Chain Reaction',
+                short_name: 'Chain Reaction',
+                description: 'Offline-ready Disc Golf Skins Match Tracker with carry-overs, birdie validation, sudden-death playoffs, and payout settlement.',
+                start_url: startUrl,
+                scope: './',
+                display: 'standalone',
+                orientation: 'portrait',
+                theme_color: '#1B4332',
+                background_color: '#F4F6F5',
+                categories: ['sports', 'games', 'utilities'],
+                icons: [
+                    ...(png192 ? [{
+                        src: png192,
+                        sizes: '192x192',
+                        type: 'image/png',
+                        purpose: 'any'
+                    }] : []),
+                    ...(png512 ? [
+                        {
+                            src: png512,
+                            sizes: '512x512',
+                            type: 'image/png',
+                            purpose: 'any'
+                        },
+                        {
+                            src: png512,
+                            sizes: '512x512',
+                            type: 'image/png',
+                            purpose: 'maskable'
+                        }
+                    ] : [])
+                ]
+            };
+
+            try {
+                const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+                const manifestUrl = URL.createObjectURL(manifestBlob);
+                const manifestEl = document.getElementById('pwa-manifest');
+                if (manifestEl) manifestEl.href = manifestUrl;
+            } catch (e) {
+                console.warn('Dynamic manifest generation skipped:', e);
+            }
+        }
+
+        // --- Offline Service Worker Registration & Cache Management ---
+
+        async function registerOfflineServiceWorker() {
+            const CACHE_NAME = 'chain-reaction-v1';
+            const CORE_ASSETS = [
+                window.location.href.split('#')[0],
+                'https://cdn.tailwindcss.com',
+                'https://unpkg.com/lucide@latest',
+                'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap'
+            ];
+
+            // Pre-populate Cache Storage directly from window context so offline works even when Blob SW scope is restricted
+            if ('caches' in window) {
+                try {
+                    const cache = await caches.open(CACHE_NAME);
+                    await Promise.allSettled(
+                        CORE_ASSETS.map(async (url) => {
+                            try {
+                                const res = await fetch(url, { mode: url.startsWith(window.location.origin) ? 'same-origin' : 'no-cors' });
+                                if (res) await cache.put(url, res);
+                            } catch (_) {}
+                        })
+                    );
+                    pwaState.isOfflineCached = true;
+                    render();
+                } catch (err) {
+                    console.warn('Cache API pre-cache skipped:', err);
+                }
+            }
+
+            // Register Service Worker (tries ./sw.js first on HTTPS hosts, falls back to Blob Service Worker)
+            if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+                const swCode = [
+                    "const CACHE_NAME = " + JSON.stringify(CACHE_NAME) + ";",
+                    "const PRECACHE_URLS = " + JSON.stringify(CORE_ASSETS) + ";",
+                    "self.addEventListener('install', function(event) {",
+                    "    event.waitUntil(",
+                    "        caches.open(CACHE_NAME).then(function(cache) {",
+                    "            return Promise.allSettled(",
+                    "                PRECACHE_URLS.map(function(url) {",
+                    "                    var mode = url.indexOf(self.location.origin) === 0 ? 'same-origin' : 'no-cors';",
+                    "                    return fetch(url, { mode: mode })",
+                    "                        .then(function(res) { return res ? cache.put(url, res) : null; })",
+                    "                        .catch(function() { return null; });",
+                    "                })",
+                    "            );",
+                    "        }).then(function() { return self.skipWaiting(); })",
+                    "    );",
+                    "});",
+                    "self.addEventListener('activate', function(event) {",
+                    "    event.waitUntil(",
+                    "        caches.keys().then(function(keys) {",
+                    "            return Promise.all(keys.filter(function(k) { return k !== CACHE_NAME; }).map(function(k) { return caches.delete(k); }));",
+                    "        }).then(function() { return self.clients.claim(); })",
+                    "    );",
+                    "});",
+                    "self.addEventListener('fetch', function(event) {",
+                    "    if (event.request.method !== 'GET') return;",
+                    "    event.respondWith(",
+                    "        caches.match(event.request, { ignoreSearch: true }).then(function(cached) {",
+                    "            if (cached) return cached;",
+                    "            return fetch(event.request)",
+                    "                .then(function(networkRes) {",
+                    "                    if (networkRes && (networkRes.status === 200 || networkRes.type === 'opaque')) {",
+                    "                        var copy = networkRes.clone();",
+                    "                        caches.open(CACHE_NAME).then(function(cache) { cache.put(event.request, copy); });",
+                    "                    }",
+                    "                    return networkRes;",
+                    "                })",
+                    "                .catch(function() {",
+                    "                    if (event.request.mode === 'navigate') {",
+                    "                        return caches.match(PRECACHE_URLS[0]);",
+                    "                    }",
+                    "                    return new Response('', { status: 503, statusText: 'Offline' });",
+                    "                });",
+                    "        })",
+                    "    );",
+                    "});"
+                ].join('\n');
+
+                try {
+                    const swBlob = new Blob([swCode], { type: 'application/javascript' });
+                    const swUrl = URL.createObjectURL(swBlob);
+                    await navigator.serviceWorker.register(swUrl);
+                    pwaState.isOfflineCached = true;
+                    render();
+                } catch (_) {
+                    // Fallback to standard ./sw.js if hosted with a dedicated service worker file
+                    try {
+                        await navigator.serviceWorker.register('./sw.js');
+                        pwaState.isOfflineCached = true;
+                        render();
+                    } catch (__) {
+                        // Cache Storage above still handles offline assets where supported
+                    }
+                }
+            }
+        }
+
+        // Listen for online/offline network status changes & Android/Chrome install prompt
+        window.addEventListener('online', () => {
+            pwaState.isOnline = true;
+            render();
+            showToast('Back online', 'success');
+        });
+
+        window.addEventListener('offline', () => {
+            pwaState.isOnline = false;
+            render();
+            showToast('Offline Mode active — all scores saved locally on device', 'warning');
+        });
+
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            pwaState.deferredPrompt = e;
+            pwaState.selectedInstallTab = 'android';
+            render();
+        });
+
+        window.addEventListener('appinstalled', () => {
+            pwaState.deferredPrompt = null;
+            pwaState.isStandalone = true;
+            closeInstallModal();
+            render();
+            showToast('Chain Reaction installed to your Home Screen!', 'success');
+        });
+
+        async function triggerNativeInstallPrompt() {
+            if (!pwaState.deferredPrompt) {
+                openInstallModal();
+                return;
+            }
+            pwaState.deferredPrompt.prompt();
+            const { outcome } = await pwaState.deferredPrompt.userChoice;
+            if (outcome === 'accepted') {
+                pwaState.deferredPrompt = null;
+                closeInstallModal();
+            }
+            render();
+        }
+
+        function handleInstallButtonClick() {
+            if (pwaState.deferredPrompt) {
+                triggerNativeInstallPrompt();
+            } else {
+                openInstallModal();
+            }
+        }
+
+        // --- Install Modal Controls ---
+
+        function openInstallModal() {
+            renderInstallModalContent();
+            document.getElementById('install-modal').classList.remove('hidden');
+            lucide.createIcons({ root: document.getElementById('install-modal') });
+        }
+
+        function closeInstallModal() {
+            document.getElementById('install-modal').classList.add('hidden');
+        }
+
+        function setInstallTab(tab) {
+            pwaState.selectedInstallTab = tab;
+            renderInstallModalContent();
+            lucide.createIcons({ root: document.getElementById('install-modal') });
+        }
+
+        function toggleHostingTips() {
+            pwaState.showHostingTips = !pwaState.showHostingTips;
+            renderInstallModalContent();
+            lucide.createIcons({ root: document.getElementById('install-modal') });
+        }
+
+        function renderInstallModalContent() {
+            const container = document.getElementById('install-modal-body');
+            if (!container) return;
+
+            const isIos = pwaState.selectedInstallTab === 'ios';
+            const iconPreview = pwaState.iconDataUrl192
+                ? '<img src="' + pwaState.iconDataUrl192 + '" alt="Chain Reaction App Icon" class="w-16 h-16 rounded-2xl shadow-md border border-slate-200 shrink-0">'
+                : '<div class="w-16 h-16 rounded-2xl shadow-md overflow-hidden shrink-0">' + getDiscGolfBasketSvg(64) + '</div>';
+
+            const nativePromptHtml = pwaState.deferredPrompt
+                ? `
+                    <!-- One-Tap Native Install Banner (Chrome / Android / Desktop) -->
+                    <div class="p-4 rounded-2xl bg-gradient-to-r from-forest-800 to-forest-900 text-white shadow-md flex items-center justify-between gap-3">
+                        <div>
+                            <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-300">Ready to Install</div>
+                            <div class="text-sm font-bold mt-0.5">Install directly to your device</div>
+                        </div>
+                        <button type="button" onclick="triggerNativeInstallPrompt()" class="px-4 py-2.5 rounded-xl bg-basket-500 hover:bg-basket-600 text-white font-extrabold text-xs shadow-sm shrink-0 flex items-center gap-1.5 transition">
+                            <i data-lucide="download" class="w-4 h-4"></i>
+                            <span>Install Now</span>
+                        </button>
+                    </div>
+                `
+                : '';
+
+            const platformStepsHtml = isIos
+                ? `
+                    <div class="mt-4 space-y-3">
+                        <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-white border border-slate-200">
+                            <div class="w-7 h-7 rounded-xl bg-forest-800 text-white font-mono font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">1</div>
+                            <div class="text-sm text-slate-700 leading-snug">
+                                Open this page in <strong class="text-slate-900">Safari</strong> on your iPhone or iPad, then tap the <strong class="text-slate-900">Share</strong> button in the bottom toolbar:
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 ml-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 font-bold text-xs align-middle">
+                                    <i data-lucide="share" class="w-3.5 h-3.5"></i> Share
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-white border border-slate-200">
+                            <div class="w-7 h-7 rounded-xl bg-forest-800 text-white font-mono font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">2</div>
+                            <div class="text-sm text-slate-700 leading-snug">
+                                Scroll down the share sheet and tap
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold text-xs align-middle">
+                                    <i data-lucide="plus-square" class="w-3.5 h-3.5"></i> Add to Home Screen
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-white border border-slate-200">
+                            <div class="w-7 h-7 rounded-xl bg-forest-800 text-white font-mono font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">3</div>
+                            <div class="text-sm text-slate-700 leading-snug">
+                                Tap <strong class="text-sky-600 font-extrabold">Add</strong> in the top-right corner. Launch <strong class="text-slate-900">Chain Reaction</strong> from your Home Screen before heading to the course!
+                            </div>
+                        </div>
+                    </div>
+                `
+                : `
+                    <div class="mt-4 space-y-3">
+                        <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-white border border-slate-200">
+                            <div class="w-7 h-7 rounded-xl bg-forest-800 text-white font-mono font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">1</div>
+                            <div class="text-sm text-slate-700 leading-snug">
+                                Open this page in <strong class="text-slate-900">Google Chrome</strong> on your Android phone and tap the menu icon in the top-right corner:
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 ml-1 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 font-bold text-xs align-middle">
+                                    <i data-lucide="more-vertical" class="w-3.5 h-3.5"></i> Menu
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-white border border-slate-200">
+                            <div class="w-7 h-7 rounded-xl bg-forest-800 text-white font-mono font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">2</div>
+                            <div class="text-sm text-slate-700 leading-snug">
+                                Tap
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-lg bg-emerald-50 text-forest-800 border border-emerald-200 font-bold text-xs align-middle">
+                                    <i data-lucide="download" class="w-3.5 h-3.5"></i> Install app
+                                </span>
+                                or <strong class="text-slate-900">Add to Home screen</strong>.
+                            </div>
+                        </div>
+
+                        <div class="flex items-start gap-3 p-3.5 rounded-2xl bg-white border border-slate-200">
+                            <div class="w-7 h-7 rounded-xl bg-forest-800 text-white font-mono font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">3</div>
+                            <div class="text-sm text-slate-700 leading-snug">
+                                Confirm <strong class="text-forest-700 font-extrabold">Install</strong>. Chrome will create a standalone app icon on your Home Screen and in your App Drawer.
+                            </div>
+                        </div>
+                    </div>
+                `;
+
+            const hostingTipsHtml = pwaState.showHostingTips
+                ? `
+                    <div class="px-4 pb-3.5 pt-1 text-xs text-slate-600 space-y-2 border-t border-slate-200/70 leading-relaxed">
+                        <p>
+                            For full Service Worker offline caching on iOS &amp; Android, host this single <code class="font-mono font-bold text-slate-800 bg-slate-200/70 px-1 py-0.5 rounded">index.html</code> file on any free HTTPS host (such as <strong>Netlify Drop</strong>, <strong>GitHub Pages</strong>, or <strong>Vercel</strong>) before adding it to your Home Screen.
+                        </p>
+                        <p>
+                            Open the hosted URL once while connected to Wi-Fi or cell service so the app shell and fonts cache automatically—after that, it works completely offline in remote courses!
+                        </p>
+                    </div>
+                `
+                : '';
+
+            container.innerHTML = `
+                <!-- App Preview Card -->
+                <div class="flex items-center gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200/90">
+                    ${iconPreview}
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="font-extrabold text-slate-900 text-base">Chain Reaction</span>
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-100 text-forest-800">
+                                <i data-lucide="wifi-off" class="w-3 h-3"></i>
+                                Standalone Offline App
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                            Launches full-screen with zero browser bars and keeps tracking skins in dead zones with zero cell signal.
+                        </p>
+                    </div>
+                </div>
+
+                ${nativePromptHtml}
+
+                <!-- Platform Tab Switcher -->
+                <div>
+                    <div class="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl border border-slate-200/80">
+                        <button type="button" onclick="setInstallTab('ios')" class="py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${isIos ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}">
+                            <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+                            <span>iPhone / iPad (Safari)</span>
+                        </button>
+                        <button type="button" onclick="setInstallTab('android')" class="py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${!isIos ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}">
+                            <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+                            <span>Android (Chrome)</span>
+                        </button>
+                    </div>
+
+                    <!-- Step-by-Step Instructions -->
+                    ${platformStepsHtml}
+                </div>
+
+                <!-- Collapsible Hosting & Offline Tips -->
+                <div class="rounded-2xl border border-slate-200 bg-slate-50/80 overflow-hidden">
+                    <button type="button" onclick="toggleHostingTips()" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-100/70 transition">
+                        <div class="flex items-center gap-2 text-xs font-extrabold text-slate-700">
+                            <i data-lucide="cloud-off" class="w-4 h-4 text-basket-500"></i>
+                            <span>Hosting &amp; Offline Tips (100% Woods-Ready)</span>
+                        </div>
+                        <i data-lucide="${pwaState.showHostingTips ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-slate-400"></i>
+                    </button>
+                    ${hostingTipsHtml}
+                </div>
+            `;
+        }
+
+        // Player Avatar Color Palette
+        const PLAYER_COLORS = [
+            { id: 'emerald', bg: 'bg-emerald-600', light: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', ring: 'ring-emerald-500' },
+            { id: 'amber',   bg: 'bg-amber-500',   light: 'bg-amber-50',   text: 'text-amber-700',   border: 'border-amber-200',   ring: 'ring-amber-500' },
+            { id: 'sky',     bg: 'bg-sky-600',     light: 'bg-sky-50',     text: 'text-sky-700',     border: 'border-sky-200',     ring: 'ring-sky-500' },
+            { id: 'rose',    bg: 'bg-rose-600',    light: 'bg-rose-50',    text: 'text-rose-700',    border: 'border-rose-200',    ring: 'ring-rose-500' },
+            { id: 'violet',  bg: 'bg-violet-600',  light: 'bg-violet-50',  text: 'text-violet-700',  border: 'border-violet-200',  ring: 'ring-violet-500' },
+            { id: 'orange',  bg: 'bg-orange-600',  light: 'bg-orange-50',  text: 'text-orange-700',  border: 'border-orange-200',  ring: 'ring-orange-500' },
+        ];
+
+        // Default Application State
+        let state = {
+            screen: 'setup', // 'setup' | 'active' | 'summary'
+            settings: {
+                totalHoles: 18,
+                customHoles: 12,
+                isCustomHoles: false,
+                skinValue: 2,
+                customSkinValue: 3,
+                isCustomSkin: false,
+                birdieToWin: false, // Validation rule: winner must shoot under par
+                finalHoleRule: 'playoff', // 'playoff' | 'split' | 'unclaimed'
+            },
+            players: [],
+            currentHole: 1, // 1..totalHoles for regulation; > totalHoles for playoff (e.g., 19 = P1)
+            holes: [], // Array of { number, par, scores: { [playerId]: number }, completed: boolean }
+            playoffHoles: [] // Array of { playoffNumber, par, scores: { [playerId]: number }, completed: boolean }
+        };
+
+        // --- Persistence & Initialization ---
+
+        function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.players && parsed.settings) {
+                        state = {
+                            ...state,
+                            ...parsed,
+                            settings: { ...state.settings, ...parsed.settings },
+                            playoffHoles: parsed.playoffHoles || []
+                        };
+                    }
+                }
+            } catch (e) {
+                console.warn('Could not load saved match state:', e);
+            }
+        }
+
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            } catch (e) {
+                console.warn('Could not save match state:', e);
+            }
+        }
+
+        function getEffectiveTotalHoles() {
+            return state.settings.isCustomHoles
+                ? Math.max(1, Math.min(36, parseInt(state.settings.customHoles, 10) || 18))
+                : state.settings.totalHoles;
+        }
+
+        function getEffectiveSkinValue() {
+            const val = state.settings.isCustomSkin
+                ? parseFloat(state.settings.customSkinValue)
+                : state.settings.skinValue;
+            return isNaN(val) || val < 0 ? 0 : val;
+        }
+
+        function isPlayoffHoleNumber(holeNum) {
+            return holeNum > getEffectiveTotalHoles();
+        }
+
+        function getPlayoffHole(playoffNumber) {
+            if (!state.playoffHoles) state.playoffHoles = [];
+            let poHole = state.playoffHoles.find(h => h.playoffNumber === playoffNumber);
+            if (!poHole) {
+                const initialScores = {};
+                state.players.forEach(p => { initialScores[p.id] = 3; });
+                poHole = {
+                    playoffNumber,
+                    par: 3,
+                    scores: initialScores,
+                    completed: false
+                };
+                state.playoffHoles.push(poHole);
+            }
+            return poHole;
+        }
+
+        function getActiveHoleObject() {
+            const totalHoles = getEffectiveTotalHoles();
+            if (state.currentHole > totalHoles) {
+                return getPlayoffHole(state.currentHole - totalHoles);
+            }
+            return state.holes[state.currentHole - 1];
+        }
+
+        // --- Core Skins Rules & Calculation Engine ---
+
+        function calculateMatchLedger() {
+            const skinVal = getEffectiveSkinValue();
+            const totalHoles = getEffectiveTotalHoles();
+            let carryOverSkins = 0;
+
+            const playerStats = {};
+            state.players.forEach(p => {
+                playerStats[p.id] = {
+                    player: p,
+                    skinsWon: 0,
+                    cashEarned: 0,
+                    totalStrokes: 0,
+                    totalPar: 0,
+                    relativeToPar: 0,
+                    holesPlayed: 0
+                };
+            });
+
+            const holeResults = [];
+
+            for (let i = 0; i < totalHoles; i++) {
+                const hole = state.holes[i];
+                if (!hole) continue;
+
+                const skinsInPot = 1 + carryOverSkins;
+                const potValue = skinsInPot * skinVal;
+
+                // Evaluate current scores on this hole
+                let lowestScore = Infinity;
+                const playerScores = state.players.map(p => {
+                    const s = hole.scores[p.id] ?? hole.par;
+                    if (s < lowestScore) lowestScore = s;
+                    return { playerId: p.id, score: s };
+                });
+
+                const leaders = playerScores.filter(ps => ps.score === lowestScore);
+                const isSingleLeader = leaders.length === 1;
+                const leaderId = isSingleLeader ? leaders[0].playerId : null;
+                const passesBirdieRule = !state.settings.birdieToWin || lowestScore < hole.par;
+
+                let status = 'push'; // 'won' | 'push' | 'unvalidated'
+                let winnerId = null;
+
+                if (isSingleLeader && passesBirdieRule) {
+                    status = 'won';
+                    winnerId = leaderId;
+                } else if (isSingleLeader && !passesBirdieRule) {
+                    status = 'unvalidated';
+                } else {
+                    status = 'push';
+                }
+
+                // Update cumulative stats if hole has been completed (or is actively being scored)
+                if (hole.completed) {
+                    state.players.forEach(p => {
+                        const s = hole.scores[p.id] ?? hole.par;
+                        playerStats[p.id].totalStrokes += s;
+                        playerStats[p.id].totalPar += hole.par;
+                        playerStats[p.id].relativeToPar += (s - hole.par);
+                        playerStats[p.id].holesPlayed += 1;
+                    });
+
+                    if (status === 'won' && winnerId) {
+                        playerStats[winnerId].skinsWon += skinsInPot;
+                        playerStats[winnerId].cashEarned += potValue;
+                        carryOverSkins = 0;
+                    } else {
+                        carryOverSkins = skinsInPot;
+                    }
+                }
+
+                holeResults.push({
+                    holeNumber: hole.number,
+                    par: hole.par,
+                    completed: hole.completed,
+                    skinsInPot,
+                    potValue,
+                    lowestScore,
+                    leaders: leaders.map(l => l.playerId),
+                    status,
+                    winnerId
+                });
+            }
+
+            // Evaluate Sudden-Death Playoff Holes (if active or completed)
+            const playoffResults = [];
+            let playoffPotResolved = carryOverSkins === 0;
+            const rawPlayoffs = state.playoffHoles || [];
+
+            for (let i = 0; i < rawPlayoffs.length; i++) {
+                const poHole = rawPlayoffs[i];
+                const skinsInPot = playoffPotResolved ? 0 : carryOverSkins;
+                const potValue = skinsInPot * skinVal;
+
+                let lowestScore = Infinity;
+                const playerScores = state.players.map(p => {
+                    const s = poHole.scores[p.id] ?? poHole.par;
+                    if (s < lowestScore) lowestScore = s;
+                    return { playerId: p.id, score: s };
+                });
+
+                const leaders = playerScores.filter(ps => ps.score === lowestScore);
+                const isSingleLeader = leaders.length === 1;
+                const leaderId = isSingleLeader ? leaders[0].playerId : null;
+                const passesBirdieRule = !state.settings.birdieToWin || lowestScore < poHole.par;
+
+                let status = 'push';
+                let winnerId = null;
+
+                if (playoffPotResolved) {
+                    status = 'void';
+                } else if (isSingleLeader && passesBirdieRule) {
+                    status = 'won';
+                    winnerId = leaderId;
+                } else if (isSingleLeader && !passesBirdieRule) {
+                    status = 'unvalidated';
+                } else {
+                    status = 'push';
+                }
+
+                if (poHole.completed && !playoffPotResolved) {
+                    state.players.forEach(p => {
+                        const s = poHole.scores[p.id] ?? poHole.par;
+                        playerStats[p.id].totalStrokes += s;
+                        playerStats[p.id].totalPar += poHole.par;
+                        playerStats[p.id].relativeToPar += (s - poHole.par);
+                        playerStats[p.id].holesPlayed += 1;
+                    });
+
+                    if (status === 'won' && winnerId) {
+                        playerStats[winnerId].skinsWon += skinsInPot;
+                        playerStats[winnerId].cashEarned += potValue;
+                        carryOverSkins = 0;
+                        playoffPotResolved = true;
+                    }
+                }
+
+                playoffResults.push({
+                    playoffNumber: poHole.playoffNumber,
+                    par: poHole.par,
+                    completed: poHole.completed,
+                    skinsInPot,
+                    potValue,
+                    lowestScore,
+                    leaders: leaders.map(l => l.playerId),
+                    status,
+                    winnerId
+                });
+            }
+
+            // Handle Final Hole Carry-over if all regulation holes are completed and no playoff won it
+            const allRegulationDone = state.holes.length === totalHoles && state.holes.every(h => h.completed);
+            let unclaimedSkins = carryOverSkins;
+            let unclaimedCash = unclaimedSkins * skinVal;
+
+            if (allRegulationDone && unclaimedSkins > 0 && state.settings.finalHoleRule === 'split') {
+                const splitSkins = unclaimedSkins / state.players.length;
+                const splitCash = unclaimedCash / state.players.length;
+                state.players.forEach(p => {
+                    playerStats[p.id].skinsWon += splitSkins;
+                    playerStats[p.id].cashEarned += splitCash;
+                });
+                unclaimedSkins = 0;
+                unclaimedCash = 0;
+            }
+
+            const totalPotDistributed = Object.values(playerStats).reduce((sum, st) => sum + st.cashEarned, 0);
+
+            return {
+                holeResults,
+                playoffResults,
+                playerStats,
+                carryOverSkins,
+                unclaimedSkins,
+                unclaimedCash,
+                totalPotDistributed
+            };
+        }
+
+        // --- Formatting & Helper Utilities ---
+
+        function formatMoney(amount) {
+            if (Math.abs(amount) < 0.005) return '$0';
+            return Number.isInteger(amount) ? `$${amount}` : `$${amount.toFixed(2)}`;
+        }
+
+        function formatRelativeToPar(diff) {
+            if (diff === 0) return 'E';
+            if (diff > 0) return `+${diff}`;
+            return `${diff}`;
+        }
+
+        function getScoreTerm(score, par) {
+            const diff = score - par;
+            if (score === 1) return { label: 'ACE!', badge: 'bg-amber-400 text-slate-950 font-black' };
+            if (diff <= -2) return { label: 'Eagle', badge: 'bg-amber-100 text-amber-800 font-bold' };
+            if (diff === -1) return { label: 'Birdie', badge: 'bg-emerald-100 text-emerald-800 font-bold' };
+            if (diff === 0) return { label: 'Par', badge: 'bg-slate-100 text-slate-600 font-semibold' };
+            if (diff === 1) return { label: 'Bogey', badge: 'bg-rose-50 text-rose-600 font-semibold' };
+            return { label: `+${diff}`, badge: 'bg-rose-100 text-rose-700 font-bold' };
+        }
+
+        function getPlayerColor(player) {
+            return PLAYER_COLORS[player.colorIndex % PLAYER_COLORS.length];
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const styles = {
+                info: 'bg-slate-900 text-white border-slate-700',
+                success: 'bg-forest-800 text-white border-forest-600',
+                warning: 'bg-amber-500 text-slate-950 border-amber-400 font-bold',
+                error: 'bg-rose-600 text-white border-rose-500'
+            };
+            toast.className = `px-4 py-3 rounded-2xl shadow-lg border text-sm font-medium flex items-center justify-between gap-2 animate-float pointer-events-auto ${styles[type] || styles.info}`;
+            toast.innerHTML = `<span>${message}</span>`;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-10px)';
+                toast.style.transition = 'all 0.25s ease';
+                setTimeout(() => toast.remove(), 250);
+            }, 2600);
+        }
+
+        function triggerBigPotCelebration(winnerName, potValue, skinsCount) {
+            const overlay = document.getElementById('pot-win-overlay');
+            document.getElementById('overlay-winner-name').textContent = winnerName;
+            document.getElementById('overlay-pot-amount').textContent = `+${formatMoney(potValue)}`;
+            document.getElementById('overlay-skins-count').textContent = `${skinsCount} Skins Cashed`;
+            overlay.classList.remove('hidden');
+            lucide.createIcons();
+            setTimeout(() => {
+                overlay.classList.add('hidden');
+            }, 1850);
+        }
+
+        // --- Setup Actions ---
+
+        function setHolePreset(num) {
+            state.settings.isCustomHoles = false;
+            state.settings.totalHoles = num;
+            saveState();
+            render();
+        }
+
+        function enableCustomHoles() {
+            state.settings.isCustomHoles = true;
+            saveState();
+            render();
+            setTimeout(() => {
+                const el = document.getElementById('custom-holes-input');
+                if (el) el.focus();
+            }, 20);
+        }
+
+        function updateCustomHoles(val) {
+            state.settings.customHoles = val;
+            saveState();
+            render();
+        }
+
+        function setSkinPreset(val) {
+            state.settings.isCustomSkin = false;
+            state.settings.skinValue = val;
+            saveState();
+            render();
+        }
+
+        function enableCustomSkin() {
+            state.settings.isCustomSkin = true;
+            saveState();
+            render();
+            setTimeout(() => {
+                const el = document.getElementById('custom-skin-input');
+                if (el) el.focus();
+            }, 20);
+        }
+
+        function updateCustomSkin(val) {
+            state.settings.customSkinValue = val;
+            saveState();
+            render();
+        }
+
+        function toggleBirdieToWin() {
+            state.settings.birdieToWin = !state.settings.birdieToWin;
+            saveState();
+            render();
+        }
+
+        function setFinalHoleRule(rule) {
+            state.settings.finalHoleRule = rule;
+            saveState();
+            render();
+        }
+
+        function addPlayer() {
+            if (state.players.length >= 6) {
+                showToast('Maximum 6 players per card', 'warning');
+                return;
+            }
+            const usedColors = new Set(state.players.map(p => p.colorIndex));
+            let nextColor = 0;
+            while (usedColors.has(nextColor) && nextColor < PLAYER_COLORS.length) nextColor++;
+
+            const newId = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+            state.players.push({
+                id: newId,
+                name: '',
+                colorIndex: nextColor % PLAYER_COLORS.length
+            });
+            saveState();
+            render();
+            setTimeout(() => {
+                const input = document.getElementById(`player-input-${newId}`);
+                if (input) input.focus();
+            }, 20);
+        }
+
+        function removePlayer(id) {
+            state.players = state.players.filter(p => p.id !== id);
+            saveState();
+            render();
+        }
+
+        function updatePlayerName(id, name) {
+            const p = state.players.find(pl => pl.id === id);
+            if (p) {
+                p.name = name;
+                saveState();
+            }
+        }
+
+        function cyclePlayerColor(id) {
+            const p = state.players.find(pl => pl.id === id);
+            if (p) {
+                p.colorIndex = (p.colorIndex + 1) % PLAYER_COLORS.length;
+                saveState();
+                render();
+            }
+        }
+
+        function startMatch() {
+            if (state.players.length < 2) {
+                showToast('Add at least 2 players to start', 'error');
+                return;
+            }
+            // Sanitize empty player names
+            state.players.forEach((p, idx) => {
+                if (!p.name || !p.name.trim()) {
+                    p.name = `Player ${idx + 1}`;
+                } else {
+                    p.name = p.name.trim();
+                }
+            });
+
+            const totalHoles = getEffectiveTotalHoles();
+            state.holes = [];
+            for (let i = 1; i <= totalHoles; i++) {
+                const initialScores = {};
+                state.players.forEach(p => {
+                    initialScores[p.id] = 3; // Default Par 3
+                });
+                state.holes.push({
+                    number: i,
+                    par: 3,
+                    scores: initialScores,
+                    completed: false
+                });
+            }
+
+            state.playoffHoles = [];
+            state.currentHole = 1;
+            state.screen = 'active';
+            saveState();
+            render();
+            showToast(`Match started! ${totalHoles} holes @ ${formatMoney(getEffectiveSkinValue())}/skin`, 'success');
+        }
+
+        // --- Active Match Scoring Actions ---
+
+        function setHolePar(newPar) {
+            const hole = getActiveHoleObject();
+            if (!hole) return;
+            const oldPar = hole.par;
+            hole.par = newPar;
+
+            // Adjust players who hadn't customized their score away from the old par
+            if (!hole.completed) {
+                state.players.forEach(p => {
+                    if (hole.scores[p.id] === oldPar) {
+                        hole.scores[p.id] = newPar;
+                    }
+                });
+            }
+            saveState();
+            render();
+        }
+
+        function adjustScore(playerId, delta) {
+            const hole = getActiveHoleObject();
+            if (!hole) return;
+            const current = hole.scores[playerId] ?? hole.par;
+            const updated = Math.max(1, Math.min(15, current + delta));
+            hole.scores[playerId] = updated;
+            saveState();
+            render();
+        }
+
+        function goToHole(holeNum) {
+            const totalHoles = getEffectiveTotalHoles();
+            const maxPlayoffNum = (state.playoffHoles || []).length;
+            const maxAllowedHole = totalHoles + maxPlayoffNum;
+            if (holeNum < 1 || holeNum > maxAllowedHole) return;
+            state.currentHole = holeNum;
+            saveState();
+            render();
+        }
+
+        function completeCurrentHole() {
+            const totalHoles = getEffectiveTotalHoles();
+            const isPlayoff = isPlayoffHoleNumber(state.currentHole);
+            const hole = getActiveHoleObject();
+            if (!hole) return;
+
+            // Compute pot prior to completing so we know if a big carry-over was just won
+            const preLedger = calculateMatchLedger();
+            const wasPreviouslyCompleted = hole.completed;
+            hole.completed = true;
+            const postLedger = calculateMatchLedger();
+
+            if (!isPlayoff) {
+                const holeOutcome = postLedger.holeResults[state.currentHole - 1];
+
+                // Trigger celebration if a multi-skin carry-over pot was just won
+                if (!wasPreviouslyCompleted && holeOutcome && holeOutcome.status === 'won' && holeOutcome.skinsInPot >= 2) {
+                    const winner = state.players.find(p => p.id === holeOutcome.winnerId);
+                    if (winner) {
+                        triggerBigPotCelebration(winner.name, holeOutcome.potValue, holeOutcome.skinsInPot);
+                    }
+                }
+
+                // Prune any leftover playoff holes if an earlier edit resolved the round cleanly
+                if (postLedger.carryOverSkins === 0 && state.currentHole === totalHoles) {
+                    state.playoffHoles = [];
+                }
+
+                if (state.currentHole < totalHoles) {
+                    state.currentHole += 1;
+                    saveState();
+                    render();
+                } else {
+                    // On the final regulation hole (e.g., Hole 18)
+                    const firstIncomplete = state.holes.find(h => !h.completed);
+                    if (firstIncomplete) {
+                        state.currentHole = firstIncomplete.number;
+                        saveState();
+                        render();
+                        showToast(`Jumped to unfinished Hole ${state.currentHole}`, 'info');
+                    } else if (state.settings.finalHoleRule === 'playoff' && postLedger.unclaimedSkins > 0) {
+                        // Enter Sudden-Death Playoff Hole P1
+                        getPlayoffHole(1);
+                        state.currentHole = totalHoles + 1;
+                        saveState();
+                        render();
+                        showToast(`Sudden-Death Playoff! ${postLedger.unclaimedSkins} ${postLedger.unclaimedSkins === 1 ? 'skin' : 'skins'} on the line.`, 'warning');
+                    } else {
+                        state.playoffHoles = [];
+                        state.screen = 'summary';
+                        saveState();
+                        render();
+                    }
+                }
+            } else {
+                // Handling a Sudden-Death Playoff Hole (P1, P2, ...)
+                const playoffIdx = state.currentHole - totalHoles - 1;
+                const poOutcome = postLedger.playoffResults[playoffIdx];
+
+                if (poOutcome && poOutcome.status === 'won') {
+                    // Trim any future playoff holes beyond this winning hole
+                    state.playoffHoles = state.playoffHoles.slice(0, playoffIdx + 1);
+                    const winner = state.players.find(p => p.id === poOutcome.winnerId);
+                    if (!wasPreviouslyCompleted && winner && poOutcome.skinsInPot >= 1) {
+                        triggerBigPotCelebration(winner.name, poOutcome.potValue, poOutcome.skinsInPot);
+                    }
+                    state.screen = 'summary';
+                    saveState();
+                    render();
+                } else if (postLedger.unclaimedSkins === 0) {
+                    // Pot was already resolved on an earlier hole after a retroactive edit
+                    state.playoffHoles = state.playoffHoles.slice(0, playoffIdx);
+                    state.screen = 'summary';
+                    saveState();
+                    render();
+                } else {
+                    // Playoff hole pushed or unvalidated — advance to next playoff hole
+                    const nextPoNumber = playoffIdx + 2;
+                    getPlayoffHole(nextPoNumber);
+                    state.currentHole = totalHoles + nextPoNumber;
+                    saveState();
+                    render();
+                    showToast(`Playoff Hole P${nextPoNumber - 1} tied — advancing to Hole P${nextPoNumber}!`, 'warning');
+                }
+            }
+        }
+
+        // --- Modal & Summary Navigation ---
+
+        function openLeaderboardModal() {
+            renderLeaderboardModalContent();
+            document.getElementById('leaderboard-modal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeLeaderboardModal() {
+            document.getElementById('leaderboard-modal').classList.add('hidden');
+        }
+
+        function promptAbandonMatch() {
+            document.getElementById('confirm-title').textContent = 'Exit Current Match?';
+            document.getElementById('confirm-message').textContent = 'Your current hole scores will be cleared and you will return to match setup.';
+            const btn = document.getElementById('confirm-action-btn');
+            btn.onclick = () => {
+                closeConfirmModal();
+                state.screen = 'setup';
+                state.holes = [];
+                state.playoffHoles = [];
+                saveState();
+                render();
+            };
+            document.getElementById('confirm-modal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeConfirmModal() {
+            document.getElementById('confirm-modal').classList.add('hidden');
+        }
+
+        function startRematch() {
+            startMatch();
+        }
+
+        function returnToSetupFromSummary() {
+            state.screen = 'setup';
+            state.holes = [];
+            state.playoffHoles = [];
+            saveState();
+            render();
+        }
+
+        // --- UI Renderers ---
+
+        function renderConnectivityBadges() {
+            const offlinePill = !pwaState.isOnline
+                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold tracking-wide">
+                    <i data-lucide="wifi-off" class="w-3 h-3"></i>
+                    Offline Mode
+                   </span>`
+                : '';
+
+            const cachedPill = pwaState.isOfflineCached
+                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[11px] font-bold">
+                    <i data-lucide="check-circle-2" class="w-3 h-3 text-emerald-400"></i>
+                    Offline Ready
+                   </span>`
+                : '';
+
+            return `${offlinePill}${cachedPill}`;
+        }
+
+        function renderSetupScreen() {
+            const totalHoles = getEffectiveTotalHoles();
+            const skinVal = getEffectiveSkinValue();
+            const totalPot = totalHoles * skinVal;
+            const installActionHtml = !pwaState.isStandalone
+                ? `
+                    <button type="button" onclick="handleInstallButtonClick()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-basket-500 hover:bg-basket-600 active:scale-95 text-white text-xs font-extrabold shadow-md shadow-basket-500/25 transition shrink-0">
+                        <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+                        <span>Install App</span>
+                    </button>
+                `
+                : `
+                    <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 text-emerald-200 text-[11px] font-bold">
+                        <i data-lucide="smartphone" class="w-3 h-3"></i>
+                        App Mode
+                    </span>
+                `;
+
+            return `
+                <!-- Header -->
+                <header class="bg-gradient-to-br from-forest-800 via-forest-900 to-slate-900 text-white px-6 pt-safe pb-7 relative overflow-hidden">
+                    <div class="absolute -right-8 -top-8 w-40 h-40 rounded-full bg-forest-500/10 blur-2xl pointer-events-none"></div>
+                    <div class="flex items-center justify-between gap-2 mb-3">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-[11px] font-extrabold tracking-wide text-emerald-300">
+                                <i data-lucide="disc" class="w-3.5 h-3.5"></i>
+                                DISC GOLF SKINS
+                            </div>
+                            ${renderConnectivityBadges()}
+                        </div>
+
+                        ${installActionHtml}
+                    </div>
+                    <h1 class="text-2xl sm:text-3xl font-black tracking-tight">Chain Reaction</h1>
+                    <p class="text-emerald-100/80 text-sm mt-1">Configure stakes, rules, and players before tee-off.</p>
+                </header>
+
+                <!-- Setup Form Body -->
+                <div class="p-5 sm:p-6 space-y-6 flex-1 overflow-y-auto">
+                    
+                    <!-- 1. Round Length -->
+                    <section>
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Course Length (Holes)</label>
+                            <span class="text-xs font-mono font-bold text-forest-700">${totalHoles} Holes</span>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2.5">
+                            ${[9, 18].map(num => `
+                                <button type="button" onclick="setHolePreset(${num})" class="py-3 px-4 rounded-2xl font-bold text-sm border-2 transition ${!state.settings.isCustomHoles && state.settings.totalHoles === num ? 'border-forest-600 bg-forest-50 text-forest-800 shadow-xs' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}">
+                                    ${num} Holes
+                                </button>
+                            `).join('')}
+                            <button type="button" onclick="enableCustomHoles()" class="py-3 px-4 rounded-2xl font-bold text-sm border-2 transition ${state.settings.isCustomHoles ? 'border-forest-600 bg-forest-50 text-forest-800 shadow-xs' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}">
+                                Custom
+                            </button>
+                        </div>
+                        ${state.settings.isCustomHoles ? `
+                            <div class="mt-2.5 flex items-center gap-3 bg-slate-50 p-3 rounded-2xl border border-slate-200 animate-float">
+                                <span class="text-sm font-semibold text-slate-700">Number of holes:</span>
+                                <input id="custom-holes-input" type="number" min="1" max="36" value="${state.settings.customHoles}" oninput="updateCustomHoles(this.value)" class="w-24 px-3 py-1.5 rounded-xl border border-slate-300 font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-forest-500">
+                            </div>
+                        ` : ''}
+                    </section>
+
+                    <!-- 2. Skin Value / Stakes -->
+                    <section>
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Value Per Skin</label>
+                            <span class="text-xs font-mono font-bold text-amber-600">Total Pot: ${formatMoney(totalPot)}</span>
+                        </div>
+                        <div class="grid grid-cols-4 gap-2">
+                            ${[1, 2, 5].map(amt => `
+                                <button type="button" onclick="setSkinPreset(${amt})" class="py-3 px-2 rounded-2xl font-mono font-extrabold text-sm border-2 transition ${!state.settings.isCustomSkin && state.settings.skinValue === amt ? 'border-amber-500 bg-amber-50 text-amber-800 shadow-xs' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}">
+                                    $${amt}
+                                </button>
+                            `).join('')}
+                            <button type="button" onclick="enableCustomSkin()" class="py-3 px-2 rounded-2xl font-bold text-sm border-2 transition ${state.settings.isCustomSkin ? 'border-amber-500 bg-amber-50 text-amber-800 shadow-xs' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}">
+                                Custom
+                            </button>
+                        </div>
+                        ${state.settings.isCustomSkin ? `
+                            <div class="mt-2.5 flex items-center gap-3 bg-amber-50/60 p-3 rounded-2xl border border-amber-200 animate-float">
+                                <span class="text-sm font-semibold text-slate-700">Custom amount ($):</span>
+                                <input id="custom-skin-input" type="number" min="0" step="0.5" value="${state.settings.customSkinValue}" oninput="updateCustomSkin(this.value)" class="w-28 px-3 py-1.5 rounded-xl border border-amber-300 font-mono font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                        ` : ''}
+                    </section>
+
+                    <!-- 3. Match Rules -->
+                    <section class="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-4">
+                        <div class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Match Rules</div>
+                        
+                        <!-- Birdie to Win Toggle -->
+                        <div class="flex items-center justify-between gap-4">
+                            <div>
+                                <div class="font-bold text-sm text-slate-900">Birdie to Win (Validation)</div>
+                                <div class="text-xs text-slate-500">Winner must shoot under par (-1 or better) to claim a skin; otherwise pot carries over.</div>
+                            </div>
+                            <button type="button" onclick="toggleBirdieToWin()" role="switch" aria-checked="${state.settings.birdieToWin}" class="relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${state.settings.birdieToWin ? 'bg-forest-600' : 'bg-slate-300'}">
+                                <span class="pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${state.settings.birdieToWin ? 'translate-x-5' : 'translate-x-0'}"></span>
+                            </button>
+                        </div>
+
+                        <div class="border-t border-slate-200/80 pt-3.5">
+                            <div class="font-bold text-sm text-slate-900 mb-2">If Final Hole Ties</div>
+                            <div class="grid grid-cols-3 gap-2">
+                                <button type="button" onclick="setFinalHoleRule('playoff')" class="py-2.5 px-2 rounded-xl text-xs font-bold border transition ${state.settings.finalHoleRule === 'playoff' ? 'bg-basket-500 text-white border-basket-500 shadow-xs' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'}">
+                                    Playoff
+                                </button>
+                                <button type="button" onclick="setFinalHoleRule('split')" class="py-2.5 px-2 rounded-xl text-xs font-bold border transition ${state.settings.finalHoleRule === 'split' ? 'bg-slate-900 text-white border-slate-900 shadow-xs' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'}">
+                                    Split Pot
+                                </button>
+                                <button type="button" onclick="setFinalHoleRule('unclaimed')" class="py-2.5 px-2 rounded-xl text-xs font-bold border transition ${state.settings.finalHoleRule === 'unclaimed' ? 'bg-slate-900 text-white border-slate-900 shadow-xs' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'}">
+                                    Unclaimed
+                                </button>
+                            </div>
+                            <p class="text-[11px] text-slate-500 mt-1.5">
+                                ${state.settings.finalHoleRule === 'playoff'
+                                    ? 'Sudden-death playoff holes (P1, P2...) continue until one player wins the remaining pot.'
+                                    : state.settings.finalHoleRule === 'split'
+                                    ? 'Any remaining carry-over pot on the final hole is divided evenly among all players.'
+                                    : 'Unwon carry-over skins on the final hole remain unclaimed (no payout).'}
+                            </p>
+                        </div>
+                    </section>
+
+                    <!-- 4. Players -->
+                    <section>
+                        <div class="flex items-center justify-between mb-2.5">
+                            <label class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Card Players (${state.players.length}/6)</label>
+                            ${state.players.length > 0 ? `<span class="text-[11px] text-slate-400">Tap badge to change color</span>` : `<span class="text-[11px] text-slate-400">Add 2–6 players</span>`}
+                        </div>
+                        ${state.players.length === 0 ? `
+                            <div class="p-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 text-center text-xs text-slate-500">
+                                No players added yet. Tap <strong>Add Player</strong> below to build your card.
+                            </div>
+                        ` : `
+                            <div class="space-y-2.5">
+                                ${state.players.map((player, index) => {
+                                    const color = getPlayerColor(player);
+                                    return `
+                                        <div class="flex items-center gap-2.5 bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs">
+                                            <button type="button" onclick="cyclePlayerColor('${player.id}')" title="Change color" class="w-10 h-10 rounded-xl ${color.bg} text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow-xs active:scale-95 transition">
+                                                ${escapeHtml((player.name || `P${index + 1}`).charAt(0).toUpperCase())}
+                                            </button>
+                                            <input id="player-input-${player.id}" type="text" maxlength="18" value="${escapeHtml(player.name)}" placeholder="Player ${index + 1} name" oninput="updatePlayerName('${player.id}', this.value)" class="flex-1 min-w-0 px-2 py-1.5 font-bold text-slate-800 text-sm bg-transparent focus:outline-none">
+                                            <button type="button" onclick="removePlayer('${player.id}')" class="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition" title="Remove player">
+                                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                            </button>
+                                        </div>
+                                    `;
+                                }).join('')}
+                            </div>
+                        `}
+
+                        ${state.players.length < 6 ? `
+                            <button type="button" onclick="addPlayer()" class="mt-3 w-full py-3 px-4 rounded-2xl border-2 border-dashed border-slate-300 hover:border-forest-500 hover:bg-forest-50/50 text-slate-600 hover:text-forest-700 font-bold text-sm flex items-center justify-center gap-2 transition">
+                                <i data-lucide="user-plus" class="w-4 h-4"></i>
+                                <span>Add Player</span>
+                            </button>
+                        ` : ''}
+                    </section>
+                </div>
+
+                <!-- Sticky Start CTA -->
+                <div class="px-5 pt-4 pb-safe bg-white border-t border-slate-100 shrink-0">
+                    <button type="button" onclick="startMatch()" ${state.players.length < 2 ? 'disabled' : ''} class="w-full py-4 px-6 rounded-2xl bg-forest-600 hover:bg-forest-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none disabled:cursor-not-allowed active:scale-[0.99] text-white font-extrabold text-base shadow-lg shadow-forest-600/25 flex items-center justify-center gap-2 transition">
+                        <span>${state.players.length < 2 ? `Add ${2 - state.players.length} More Player${2 - state.players.length === 1 ? '' : 's'} to Start` : 'Start Skins Match'}</span>
+                        <i data-lucide="arrow-right" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderActiveMatchScreen() {
+            const totalHoles = getEffectiveTotalHoles();
+            const isPlayoff = isPlayoffHoleNumber(state.currentHole);
+            const playoffNumber = isPlayoff ? state.currentHole - totalHoles : 0;
+            const hole = getActiveHoleObject();
+            const ledger = calculateMatchLedger();
+            const holeEval = isPlayoff
+                ? ledger.playoffResults[playoffNumber - 1]
+                : ledger.holeResults[state.currentHole - 1];
+            const isCarriedOver = holeEval.skinsInPot > 1;
+            const maxNavigableHole = totalHoles + (state.playoffHoles || []).length;
+
+            // Determine current hole status banner
+            let statusBannerHtml = '';
+            if (holeEval.status === 'won') {
+                const winner = state.players.find(p => p.id === holeEval.winnerId);
+                const wColor = getPlayerColor(winner);
+                statusBannerHtml = `
+                    <div class="flex items-center justify-between px-4 py-2.5 rounded-2xl ${wColor.light} border ${wColor.border}">
+                        <div class="flex items-center gap-2">
+                            <i data-lucide="crown" class="w-4 h-4 ${wColor.text}"></i>
+                            <span class="text-xs font-extrabold ${wColor.text}">${escapeHtml(winner.name)} leads hole</span>
+                        </div>
+                        <span class="text-xs font-mono font-extrabold ${wColor.text}">Wins ${formatMoney(holeEval.potValue)}</span>
+                    </div>
+                `;
+            } else if (holeEval.status === 'unvalidated') {
+                const leader = state.players.find(p => p.id === holeEval.leaders[0]);
+                statusBannerHtml = `
+                    <div class="flex items-center justify-between px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-200">
+                        <div class="flex items-center gap-2 text-amber-800">
+                            <i data-lucide="shield-alert" class="w-4 h-4 shrink-0"></i>
+                            <span class="text-xs font-bold">${escapeHtml(leader?.name || '')} leads, but Birdie required!</span>
+                        </div>
+                        <span class="text-xs font-extrabold text-amber-700">${isPlayoff ? 'Next Playoff Hole' : 'Carries Over'}</span>
+                    </div>
+                `;
+            } else {
+                statusBannerHtml = `
+                    <div class="flex items-center justify-between px-4 py-2.5 rounded-2xl ${isPlayoff ? 'bg-basket-50 border border-basket-200' : 'bg-slate-100 border border-slate-200/80'}">
+                        <div class="flex items-center gap-2 ${isPlayoff ? 'text-basket-700' : 'text-slate-700'}">
+                            <i data-lucide="minus-circle" class="w-4 h-4 ${isPlayoff ? 'text-basket-500' : 'text-slate-500'} shrink-0"></i>
+                            <span class="text-xs font-bold">Hole Tied (Push) at ${holeEval.lowestScore}</span>
+                        </div>
+                        <span class="text-xs font-extrabold ${isPlayoff ? 'text-basket-600' : 'text-slate-600'}">${isPlayoff ? 'Sudden Death Continues' : 'Pot Carries Over'}</span>
+                    </div>
+                `;
+            }
+
+            // Determine primary action button appearance and label
+            let primaryBtnClass = holeEval.status === 'won'
+                ? 'bg-forest-600 hover:bg-forest-700 shadow-forest-600/25'
+                : 'bg-slate-900 hover:bg-slate-800 shadow-slate-900/20';
+            let primaryBtnContent = '';
+
+            if (isPlayoff) {
+                if (holeEval.status === 'won') {
+                    primaryBtnClass = 'bg-forest-600 hover:bg-forest-700 shadow-forest-600/25';
+                    primaryBtnContent = `
+                        <i data-lucide="trophy" class="w-5 h-5 text-amber-300"></i>
+                        <span>Finish & Settle Up</span>
+                    `;
+                } else {
+                    primaryBtnClass = 'bg-basket-500 hover:bg-basket-600 shadow-basket-500/25';
+                    primaryBtnContent = `
+                        <span>Next Playoff Hole (P${playoffNumber + 1})</span>
+                        <i data-lucide="arrow-right" class="w-5 h-5"></i>
+                    `;
+                }
+            } else if (state.currentHole === totalHoles) {
+                if (state.settings.finalHoleRule === 'playoff' && holeEval.status !== 'won') {
+                    primaryBtnClass = 'bg-basket-500 hover:bg-basket-600 shadow-basket-500/25';
+                    primaryBtnContent = `
+                        <i data-lucide="flame" class="w-5 h-5"></i>
+                        <span>Start Playoff (Hole P1)</span>
+                        <i data-lucide="arrow-right" class="w-5 h-5"></i>
+                    `;
+                } else {
+                    primaryBtnContent = `
+                        <i data-lucide="flag" class="w-5 h-5 text-amber-400"></i>
+                        <span>Finish Round & View Payouts</span>
+                    `;
+                }
+            } else {
+                primaryBtnContent = `
+                    <span>${hole.completed ? `Update Hole ${state.currentHole} & Next` : `Complete Hole ${state.currentHole}`}</span>
+                    <i data-lucide="arrow-right" class="w-5 h-5"></i>
+                `;
+            }
+
+            const activeOfflineBadge = !pwaState.isOnline
+                ? '<span class="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px]"><i data-lucide="wifi-off" class="w-2.5 h-2.5"></i> Offline</span>'
+                : '';
+
+            return `
+                <!-- Top Match HUD -->
+                <header class="bg-slate-900 text-white px-4 sm:px-6 pt-safe-hud pb-5 shrink-0">
+                    <!-- Brand Bar -->
+                    <div class="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-emerald-400/90 mb-2">
+                        <span class="inline-flex items-center gap-1.5">
+                            <i data-lucide="disc" class="w-3.5 h-3.5"></i>
+                            Chain Reaction
+                            ${activeOfflineBadge}
+                        </span>
+                        <span class="text-slate-400 font-mono">${formatMoney(getEffectiveSkinValue())}/skin</span>
+                    </div>
+
+                    <!-- Top Nav Row -->
+                    <div class="flex items-center justify-between mb-4">
+                        <button type="button" onclick="promptAbandonMatch()" class="p-2 -ml-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition" title="Exit Match">
+                            <i data-lucide="log-out" class="w-5 h-5"></i>
+                        </button>
+
+                        <!-- Hole Navigator Pill -->
+                        <div class="flex items-center gap-1 ${isPlayoff ? 'bg-basket-500 border-basket-400 shadow-lg shadow-basket-500/25' : 'bg-slate-800/90 border-slate-700/80'} p-1 rounded-2xl border">
+                            <button type="button" onclick="goToHole(${state.currentHole - 1})" ${state.currentHole === 1 ? 'disabled' : ''} class="p-2 rounded-xl ${isPlayoff ? 'text-white/90 hover:text-white hover:bg-basket-600' : 'text-slate-300 hover:text-white hover:bg-slate-700'} disabled:opacity-30 disabled:pointer-events-none transition">
+                                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                            </button>
+                            <div class="px-3 text-center">
+                                ${isPlayoff ? `
+                                    <div class="text-[10px] font-black uppercase tracking-widest text-white/90">PLAYOFF</div>
+                                    <div class="font-mono font-black text-base leading-none text-white">HOLE P${playoffNumber}</div>
+                                ` : `
+                                    <div class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Hole</div>
+                                    <div class="font-mono font-black text-base leading-none">${state.currentHole} <span class="text-slate-500 font-semibold text-xs">/ ${totalHoles}</span></div>
+                                `}
+                            </div>
+                            <button type="button" onclick="goToHole(${state.currentHole + 1})" ${state.currentHole >= maxNavigableHole ? 'disabled' : ''} class="p-2 rounded-xl ${isPlayoff ? 'text-white/90 hover:text-white hover:bg-basket-600' : 'text-slate-300 hover:text-white hover:bg-slate-700'} disabled:opacity-30 disabled:pointer-events-none transition">
+                                <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+
+                        <!-- Leaderboard Button -->
+                        <button type="button" onclick="openLeaderboardModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-forest-600 hover:bg-forest-500 text-white text-xs font-extrabold shadow-sm transition">
+                            <i data-lucide="trophy" class="w-4 h-4"></i>
+                            <span>Card</span>
+                        </button>
+                    </div>
+
+                    <!-- Pot & Par Hero Strip -->
+                    <div class="grid grid-cols-12 gap-3 items-stretch">
+                        <!-- Current Pot Card -->
+                        <div class="col-span-7 rounded-2xl p-3.5 border ${isPlayoff ? 'bg-gradient-to-br from-basket-500/25 to-amber-500/15 border-basket-500 pot-glow' : isCarriedOver ? 'bg-gradient-to-br from-amber-500/20 to-amber-600/10 border-amber-400/60 pot-glow' : 'bg-slate-800/80 border-slate-700/80'} flex flex-col justify-between">
+                            <div class="flex items-center justify-between">
+                                <span class="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider ${isPlayoff ? 'text-basket-100' : isCarriedOver ? 'text-amber-300' : 'text-slate-400'}">
+                                    ${isPlayoff
+                                        ? '⚡ SUDDEN DEATH PLAYOFF'
+                                        : isCarriedOver
+                                        ? `🔥 ${holeEval.skinsInPot}x Carry-Over Pot`
+                                        : 'Current Hole Pot'}
+                                </span>
+                            </div>
+                            <div class="flex items-baseline gap-2 mt-1">
+                                <span class="font-mono text-3xl font-black ${isPlayoff ? 'text-white' : isCarriedOver ? 'text-amber-400' : 'text-white'}">
+                                    ${formatMoney(holeEval.potValue)}
+                                </span>
+                                <span class="text-xs font-semibold ${isPlayoff ? 'text-basket-100' : 'text-slate-400'}">
+                                    (${holeEval.skinsInPot} ${holeEval.skinsInPot === 1 ? 'skin' : 'skins'})
+                                </span>
+                            </div>
+                        </div>
+
+                        <!-- Par Selector Card -->
+                        <div class="col-span-5 rounded-2xl p-3 bg-slate-800/80 border border-slate-700/80 flex flex-col justify-between">
+                            <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 text-center">Hole Par</span>
+                            <div class="grid grid-cols-3 gap-1 mt-1.5">
+                                ${[3, 4, 5].map(pVal => `
+                                    <button type="button" onclick="setHolePar(${pVal})" class="py-2 rounded-xl font-mono font-extrabold text-sm transition ${hole.par === pVal ? 'bg-forest-500 text-slate-950 shadow-sm' : 'bg-slate-700/70 text-slate-300 hover:bg-slate-700'}">
+                                        ${pVal}
+                                    </button>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </header>
+
+                <!-- Mini Player Standings Strip -->
+                <div class="bg-slate-100 border-b border-slate-200 px-4 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
+                    ${state.players.map(p => {
+                        const stat = ledger.playerStats[p.id];
+                        const color = getPlayerColor(p);
+                        return `
+                            <button type="button" onclick="openLeaderboardModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-slate-200/90 shadow-2xs shrink-0 text-xs">
+                                <span class="w-2 h-2 rounded-full ${color.bg}"></span>
+                                <span class="font-bold text-slate-800">${escapeHtml(p.name)}</span>
+                                <span class="font-mono font-extrabold text-forest-700">${formatMoney(stat.cashEarned)}</span>
+                            </button>
+                        `;
+                    }).join('')}
+                </div>
+
+                <!-- Scoring Area -->
+                <div class="p-4 sm:p-5 flex-1 overflow-y-auto space-y-3">
+                    <!-- Dynamic Hole Winner/Push Indicator -->
+                    ${statusBannerHtml}
+
+                    <!-- Player Scorecards -->
+                    <div class="space-y-2.5">
+                        ${state.players.map(player => {
+                            const score = hole.scores[player.id] ?? hole.par;
+                            const color = getPlayerColor(player);
+                            const term = getScoreTerm(score, hole.par);
+                            const stat = ledger.playerStats[player.id];
+                            const isWinningHole = holeEval.winnerId === player.id;
+                            const isTiedForLead = holeEval.leaders.includes(player.id);
+
+                            return `
+                                <div class="p-3.5 rounded-2xl border-2 transition-all bg-white ${isWinningHole ? 'border-amber-400 shadow-md shadow-amber-500/10' : isTiedForLead ? 'border-slate-300' : 'border-slate-200/80'}">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <!-- Player Info -->
+                                        <div class="flex items-center gap-3 min-w-0">
+                                            <div class="w-11 h-11 rounded-2xl ${color.bg} text-white font-black text-lg flex items-center justify-center shrink-0 shadow-sm relative">
+                                                ${escapeHtml(player.name.charAt(0).toUpperCase())}
+                                                ${isWinningHole ? `
+                                                    <span class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow">
+                                                        <i data-lucide="star" class="w-3 h-3 fill-current"></i>
+                                                    </span>
+                                                ` : ''}
+                                            </div>
+                                            <div class="min-w-0">
+                                                <div class="font-extrabold text-slate-900 text-base truncate">${escapeHtml(player.name)}</div>
+                                                <div class="flex items-center gap-1.5 mt-0.5">
+                                                    <span class="text-[11px] px-2 py-0.5 rounded-md ${term.badge}">
+                                                        ${term.label}
+                                                    </span>
+                                                    <span class="text-xs font-mono text-slate-400">
+                                                        Rd: ${formatRelativeToPar(stat.relativeToPar)}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Thumb-friendly +/- Stepper -->
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <button type="button" onclick="adjustScore('${player.id}', -1)" aria-label="Decrease strokes" class="w-12 h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-90 text-slate-800 flex items-center justify-center transition border border-slate-200/80">
+                                                <i data-lucide="minus" class="w-5 h-5 stroke-[2.5]"></i>
+                                            </button>
+                                            
+                                            <div class="w-11 text-center font-mono text-2xl font-black text-slate-900 select-none">
+                                                ${score}
+                                            </div>
+
+                                            <button type="button" onclick="adjustScore('${player.id}', 1)" aria-label="Increase strokes" class="w-12 h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-90 text-slate-800 flex items-center justify-center transition border border-slate-200/80">
+                                                <i data-lucide="plus" class="w-5 h-5 stroke-[2.5]"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+
+                <!-- Bottom Action Footer -->
+                <div class="px-4 sm:px-5 pt-4 pb-safe bg-white border-t border-slate-100 shrink-0">
+                    <button type="button" onclick="completeCurrentHole()" class="w-full py-4 px-6 rounded-2xl ${primaryBtnClass} active:scale-[0.99] text-white font-extrabold text-base shadow-lg flex items-center justify-center gap-2 transition">
+                        ${primaryBtnContent}
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderSummaryScreen() {
+            const ledger = calculateMatchLedger();
+            const totalHoles = getEffectiveTotalHoles();
+            const completedPoCount = (ledger.playoffResults || []).filter(pr => pr.completed && pr.status !== 'void').length;
+            const numPlayers = state.players.length;
+
+            // Sort standings
+            const sortedStats = Object.values(ledger.playerStats).sort((a, b) => {
+                if (b.cashEarned !== a.cashEarned) return b.cashEarned - a.cashEarned;
+                return a.relativeToPar - b.relativeToPar;
+            });
+
+            const champion = sortedStats[0];
+
+            // Calculate fair "Settle Up" net balances
+            const buyInPerPlayer = ledger.totalPotDistributed / numPlayers;
+            const balances = sortedStats.map(s => ({
+                player: s.player,
+                earned: s.cashEarned,
+                net: s.cashEarned - buyInPerPlayer
+            }));
+
+            // Compute simplified peer-to-peer transfers (debtors -> creditors)
+            const debtors = balances.filter(b => b.net < -0.005).map(b => ({ ...b, amount: Math.abs(b.net) })).sort((a, b) => b.amount - a.amount);
+            const creditors = balances.filter(b => b.net > 0.005).map(b => ({ ...b, amount: b.net })).sort((a, b) => b.amount - a.amount);
+
+            const transfers = [];
+            let dIdx = 0, cIdx = 0;
+            while (dIdx < debtors.length && cIdx < creditors.length) {
+                const debtor = debtors[dIdx];
+                const creditor = creditors[cIdx];
+                const payAmount = Math.min(debtor.amount, creditor.amount);
+
+                if (payAmount > 0.005) {
+                    transfers.push({
+                        from: debtor.player,
+                        to: creditor.player,
+                        amount: payAmount
+                    });
+                }
+
+                debtor.amount -= payAmount;
+                creditor.amount -= payAmount;
+
+                if (debtor.amount < 0.005) dIdx++;
+                if (creditor.amount < 0.005) cIdx++;
+            }
+
+            return `
+                <!-- Celebration Header -->
+                <header class="bg-gradient-to-br from-slate-900 via-forest-950 to-forest-800 text-white px-6 pt-safe pb-8 text-center relative overflow-hidden shrink-0">
+                    <div class="flex items-center justify-center gap-2 mb-4 flex-wrap">
+                        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
+                            <i data-lucide="disc" class="w-3.5 h-3.5"></i>
+                            Chain Reaction
+                        </div>
+                        ${renderConnectivityBadges()}
+                    </div>
+                    <div class="w-16 h-16 rounded-3xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center mx-auto mb-3 shadow-xl shadow-amber-500/20 animate-pop">
+                        <i data-lucide="trophy" class="w-8 h-8"></i>
+                    </div>
+                    <div class="text-xs font-extrabold uppercase tracking-widest text-amber-400 mb-1">
+                        Round Complete • ${totalHoles} Holes${completedPoCount > 0 ? ` + ${completedPoCount} Playoff` : ''}
+                    </div>
+                    <h1 class="text-2xl sm:text-3xl font-black tracking-tight">
+                        ${champion.cashEarned > 0 ? `${escapeHtml(champion.player.name)} Wins!` : 'Match Complete!'}
+                    </h1>
+                    <p class="text-sm text-emerald-200/80 mt-1">
+                        ${formatMoney(ledger.totalPotDistributed)} distributed across ${totalHoles} holes
+                        ${ledger.unclaimedCash > 0 ? `(${formatMoney(ledger.unclaimedCash)} carried over unclaimed)` : ''}
+                    </p>
+                </header>
+
+                <!-- Summary Body -->
+                <div class="p-5 sm:p-6 space-y-6 flex-1 overflow-y-auto">
+                    
+                    <!-- Final Standings -->
+                    <section>
+                        <div class="flex items-center justify-between mb-2.5">
+                            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Final Standings</h2>
+                            <button type="button" onclick="openLeaderboardModal()" class="text-xs font-bold text-forest-700 hover:underline">
+                                View Full Scorecard
+                            </button>
+                        </div>
+                        <div class="space-y-2.5">
+                            ${sortedStats.map((stat, idx) => {
+                                const color = getPlayerColor(stat.player);
+                                const isFirst = idx === 0 && stat.cashEarned > 0;
+                                return `
+                                    <div class="flex items-center justify-between p-3.5 rounded-2xl border ${isFirst ? 'bg-amber-50/70 border-amber-300 shadow-xs' : 'bg-white border-slate-200'}">
+                                        <div class="flex items-center gap-3">
+                                            <div class="w-7 text-center font-mono font-black text-sm ${isFirst ? 'text-amber-600' : 'text-slate-400'}">
+                                                #${idx + 1}
+                                            </div>
+                                            <div class="w-10 h-10 rounded-xl ${color.bg} text-white font-extrabold flex items-center justify-center shadow-xs">
+                                                ${escapeHtml(stat.player.name.charAt(0).toUpperCase())}
+                                            </div>
+                                            <div>
+                                                <div class="font-extrabold text-slate-900">${escapeHtml(stat.player.name)}</div>
+                                                <div class="text-xs text-slate-500">
+                                                    Score: <span class="font-mono font-bold text-slate-700">${formatRelativeToPar(stat.relativeToPar)}</span> (${stat.totalStrokes})
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="text-right">
+                                            <div class="font-mono font-black text-lg ${stat.cashEarned > 0 ? 'text-forest-700' : 'text-slate-400'}">
+                                                ${formatMoney(stat.cashEarned)}
+                                            </div>
+                                            <div class="text-xs font-semibold text-slate-500">
+                                                ${Number.isInteger(stat.skinsWon) ? stat.skinsWon : stat.skinsWon.toFixed(1)} skins
+                                            </div>
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </section>
+
+                    <!-- Settle Up / Payout Breakdown -->
+                    <section class="bg-slate-50 p-4 rounded-2xl border border-slate-200/90 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                                <i data-lucide="banknote" class="w-4 h-4 text-forest-600"></i>
+                                Settle Up Summary
+                            </h2>
+                            <span class="text-[11px] font-semibold text-slate-400">Share: ${formatMoney(buyInPerPlayer)}/ea</span>
+                        </div>
+
+                        ${transfers.length === 0 ? `
+                            <div class="text-sm text-slate-500 py-2 text-center font-medium">
+                                Everyone broke even! No payouts needed.
+                            </div>
+                        ` : `
+                            <div class="space-y-2">
+                                ${transfers.map(t => `
+                                    <div class="flex items-center justify-between bg-white px-3.5 py-2.5 rounded-xl border border-slate-200/80 text-sm">
+                                        <div class="flex items-center gap-2 font-bold text-slate-800">
+                                            <span>${escapeHtml(t.from.name)}</span>
+                                            <i data-lucide="arrow-right" class="w-3.5 h-3.5 text-slate-400"></i>
+                                            <span class="text-forest-700">${escapeHtml(t.to.name)}</span>
+                                        </div>
+                                        <span class="font-mono font-extrabold text-slate-900 bg-emerald-50 text-forest-800 px-2.5 py-1 rounded-lg border border-emerald-200">
+                                            ${formatMoney(t.amount)}
+                                        </span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `}
+                    </section>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="px-5 pt-4 pb-safe bg-white border-t border-slate-100 grid grid-cols-2 gap-3 shrink-0">
+                    <button type="button" onclick="returnToSetupFromSummary()" class="py-3.5 px-4 rounded-2xl font-bold text-sm text-slate-700 bg-slate-100 hover:bg-slate-200 transition flex items-center justify-center gap-2">
+                        <i data-lucide="settings-2" class="w-4 h-4"></i>
+                        <span>New Setup</span>
+                    </button>
+                    <button type="button" onclick="startRematch()" class="py-3.5 px-4 rounded-2xl font-extrabold text-sm text-white bg-forest-600 hover:bg-forest-700 shadow-lg shadow-forest-600/20 transition flex items-center justify-center gap-2">
+                        <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                        <span>Rematch</span>
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderLeaderboardModalContent() {
+            const ledger = calculateMatchLedger();
+            const totalHoles = getEffectiveTotalHoles();
+            const completedCount = state.holes.filter(h => h.completed).length;
+            const completedPlayoffs = (ledger.playoffResults || []).filter(pr => pr.completed && pr.status !== 'void');
+            document.getElementById('modal-subtitle').textContent = `${completedCount} of ${totalHoles} holes completed${completedPlayoffs.length > 0 ? ` • ${completedPlayoffs.length} playoff` : ''} • ${formatMoney(getEffectiveSkinValue())}/skin`;
+
+            // Sort players by cash earned, then lowest strokes relative to par
+            const sortedStats = Object.values(ledger.playerStats).sort((a, b) => {
+                if (b.cashEarned !== a.cashEarned) return b.cashEarned - a.cashEarned;
+                return a.relativeToPar - b.relativeToPar;
+            });
+
+            const container = document.getElementById('leaderboard-modal-body');
+            container.innerHTML = `
+                <!-- Standings Cards -->
+                <div>
+                    <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 mb-2.5">Live Standings</h4>
+                    <div class="space-y-2">
+                        ${sortedStats.map((stat, idx) => {
+                            const color = getPlayerColor(stat.player);
+                            return `
+                                <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
+                                    <div class="flex items-center gap-3">
+                                        <span class="w-5 text-center font-mono font-extrabold text-xs text-slate-400">#${idx + 1}</span>
+                                        <div class="w-9 h-9 rounded-xl ${color.bg} text-white font-extrabold text-sm flex items-center justify-center">
+                                            ${escapeHtml(stat.player.name.charAt(0).toUpperCase())}
+                                        </div>
+                                        <div>
+                                            <div class="font-extrabold text-sm text-slate-900">${escapeHtml(stat.player.name)}</div>
+                                            <div class="text-xs text-slate-500">
+                                                Total: <span class="font-mono font-bold text-slate-700">${formatRelativeToPar(stat.relativeToPar)}</span> (${stat.totalStrokes} strokes)
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="text-right">
+                                        <div class="font-mono font-black text-base text-forest-700">${formatMoney(stat.cashEarned)}</div>
+                                        <div class="text-[11px] font-bold text-slate-400">${Number.isInteger(stat.skinsWon) ? stat.skinsWon : stat.skinsWon.toFixed(1)} skins</div>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+
+                <!-- Hole-by-Hole Scorecard Grid -->
+                <div>
+                    <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 mb-2.5">Hole-by-Hole Skins Card</h4>
+                    <div class="overflow-x-auto rounded-2xl border border-slate-200">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead>
+                                <tr class="bg-slate-900 text-white">
+                                    <th class="py-2.5 px-3 font-extrabold">Hole</th>
+                                    <th class="py-2.5 px-2 font-bold text-slate-400 text-center">Par</th>
+                                    ${state.players.map(p => `
+                                        <th class="py-2.5 px-2 font-extrabold text-center truncate max-w-[68px]">${escapeHtml(p.name)}</th>
+                                    `).join('')}
+                                    <th class="py-2.5 px-3 font-extrabold text-right">Skins Result</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-200">
+                                ${ledger.holeResults.map((res, idx) => {
+                                    const hole = state.holes[idx];
+                                    const isCurrent = state.screen === 'active' && state.currentHole === res.holeNumber;
+                                    const winner = res.winnerId ? state.players.find(p => p.id === res.winnerId) : null;
+                                    const wColor = winner ? getPlayerColor(winner) : null;
+
+                                    return `
+                                        <tr onclick="${state.screen === 'active' ? `closeLeaderboardModal(); goToHole(${res.holeNumber});` : ''}" class="${isCurrent ? 'bg-amber-50/70' : 'bg-white'} ${state.screen === 'active' ? 'cursor-pointer hover:bg-slate-50' : ''}">
+                                            <td class="py-2.5 px-3 font-mono font-extrabold text-slate-900">
+                                                ${res.holeNumber} ${isCurrent ? '<span class="text-[10px] text-amber-600">●</span>' : ''}
+                                            </td>
+                                            <td class="py-2.5 px-2 font-mono text-slate-500 text-center">${res.par}</td>
+                                            ${state.players.map(p => {
+                                                const s = hole.scores[p.id] ?? hole.par;
+                                                const isWinner = res.completed && res.winnerId === p.id;
+                                                const underPar = s < res.par;
+                                                return `
+                                                    <td class="py-2.5 px-2 font-mono text-center ${isWinner ? 'font-black text-forest-700 bg-emerald-50/80' : underPar ? 'font-bold text-emerald-600' : 'text-slate-700'}">
+                                                        ${res.completed || isCurrent ? s : '-'}
+                                                    </td>
+                                                `;
+                                            }).join('')}
+                                            <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                                                ${!res.completed ? `
+                                                    <span class="text-slate-400 font-medium">Pot: ${formatMoney(res.potValue)}</span>
+                                                ` : res.status === 'won' && winner ? `
+                                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${wColor.light} ${wColor.text} font-extrabold">
+                                                        ${escapeHtml(winner.name)} (${formatMoney(res.potValue)})
+                                                    </span>
+                                                ` : `
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-bold">
+                                                        Push (${res.skinsInPot}x)
+                                                    </span>
+                                                `}
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+
+                                ${(ledger.playoffResults || []).filter(pr => pr.status !== 'void').map((res, idx) => {
+                                    const poHole = state.playoffHoles[idx];
+                                    const globalHoleNum = totalHoles + res.playoffNumber;
+                                    const isCurrent = state.screen === 'active' && state.currentHole === globalHoleNum;
+                                    const winner = res.winnerId ? state.players.find(p => p.id === res.winnerId) : null;
+                                    const wColor = winner ? getPlayerColor(winner) : null;
+
+                                    return `
+                                        <tr onclick="${state.screen === 'active' ? `closeLeaderboardModal(); goToHole(${globalHoleNum});` : ''}" class="${isCurrent ? 'bg-basket-50' : 'bg-basket-50/40'} ${state.screen === 'active' ? 'cursor-pointer hover:bg-basket-50/80' : ''}">
+                                            <td class="py-2.5 px-3 font-mono font-black text-basket-600">
+                                                P${res.playoffNumber} ${isCurrent ? '<span class="text-[10px] text-basket-500">●</span>' : ''}
+                                            </td>
+                                            <td class="py-2.5 px-2 font-mono text-slate-500 text-center">${res.par}</td>
+                                            ${state.players.map(p => {
+                                                const s = poHole.scores[p.id] ?? poHole.par;
+                                                const isWinner = res.completed && res.winnerId === p.id;
+                                                const underPar = s < res.par;
+                                                return `
+                                                    <td class="py-2.5 px-2 font-mono text-center ${isWinner ? 'font-black text-forest-700 bg-emerald-50/80' : underPar ? 'font-bold text-emerald-600' : 'text-slate-700'}">
+                                                        ${res.completed || isCurrent ? s : '-'}
+                                                    </td>
+                                                `;
+                                            }).join('')}
+                                            <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                                                ${!res.completed ? `
+                                                    <span class="text-basket-600 font-bold">Playoff: ${formatMoney(res.potValue)}</span>
+                                                ` : res.status === 'won' && winner ? `
+                                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${wColor.light} ${wColor.text} font-extrabold">
+                                                        ${escapeHtml(winner.name)} (${formatMoney(res.potValue)})
+                                                    </span>
+                                                ` : `
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-basket-100 text-basket-700 font-bold">
+                                                        Tie (Sudden Death)
+                                                    </span>
+                                                `}
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        // --- Main Render Dispatcher ---
+
+        function render() {
+            const appEl = document.getElementById('app');
+            if (state.screen === 'setup') {
+                appEl.innerHTML = renderSetupScreen();
+            } else if (state.screen === 'active') {
+                appEl.innerHTML = renderActiveMatchScreen();
+            } else if (state.screen === 'summary') {
+                appEl.innerHTML = renderSummaryScreen();
+            }
+            lucide.createIcons();
+        }
+
+        // Boot Application & PWA Engine
+        loadState();
+        render();
+        initializePwaAssetsAndManifest().then(() => {
+            registerOfflineServiceWorker();
+        });
+    </script>
+</body>
+</html>
